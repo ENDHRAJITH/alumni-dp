@@ -1,0 +1,532 @@
+-- College Alumni Management System - Complete Database Setup
+-- With Plain Text Passwords and Mentor Features
+
+DROP DATABASE IF EXISTS college_alumni_db;
+CREATE DATABASE college_alumni_db;
+USE college_alumni_db;
+
+-- ============================================
+-- TABLES CREATION
+-- ============================================
+
+-- Admin Table
+CREATE TABLE admin (
+    admin_id INT PRIMARY KEY AUTO_INCREMENT,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    first_name VARCHAR(50) NOT NULL,
+    middle_name VARCHAR(50),
+    last_name VARCHAR(50) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Alumni Table
+CREATE TABLE alumni (
+    alumni_id INT PRIMARY KEY AUTO_INCREMENT,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    first_name VARCHAR(50) NOT NULL,
+    middle_name VARCHAR(50),
+    last_name VARCHAR(50) NOT NULL,
+    mobile VARCHAR(15),
+    dept VARCHAR(100),
+    batch_year INT,
+    status ENUM('pending', 'approved', 'rejected') DEFAULT 'pending',
+    company VARCHAR(100),
+    job_title VARCHAR(100),
+    skills TEXT,
+    mentor_name VARCHAR(100) NULL,
+    mentor_id INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    approved_at TIMESTAMP NULL,
+    CONSTRAINT fk_alumni_mentor FOREIGN KEY (mentor_id) REFERENCES alumni(alumni_id) ON DELETE SET NULL
+);
+
+-- Student Table
+CREATE TABLE student (
+    student_id INT PRIMARY KEY AUTO_INCREMENT,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    first_name VARCHAR(50) NOT NULL,
+    middle_name VARCHAR(50),
+    last_name VARCHAR(50) NOT NULL,
+    gender ENUM('Male', 'Female', 'Other'),
+    dept VARCHAR(100),
+    batch_year INT,
+    mentor_name VARCHAR(100) NULL,
+    mentor_id INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_student_mentor FOREIGN KEY (mentor_id) REFERENCES alumni(alumni_id) ON DELETE SET NULL
+);
+
+-- Job Table
+CREATE TABLE job (
+    job_id INT PRIMARY KEY AUTO_INCREMENT,
+    title VARCHAR(200) NOT NULL,
+    company VARCHAR(100) NOT NULL,
+    description TEXT,
+    requirements TEXT,
+    location VARCHAR(100),
+    posted_by INT NOT NULL,
+    status ENUM('active', 'expired', 'pending') DEFAULT 'active',
+    apply_link VARCHAR(255),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (posted_by) REFERENCES alumni(alumni_id) ON DELETE CASCADE
+);
+
+-- Event Table
+CREATE TABLE event (
+    event_id INT PRIMARY KEY AUTO_INCREMENT,
+    event_name VARCHAR(200) NOT NULL,
+    description TEXT,
+    venue VARCHAR(200),
+    event_date DATE NOT NULL,
+    created_by INT,
+    created_by_type ENUM('admin', 'alumni') DEFAULT 'admin',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Event Participation Table (Alumni as Mentors)
+CREATE TABLE event_participates_alumni (
+    participation_id INT PRIMARY KEY AUTO_INCREMENT,
+    event_id INT NOT NULL,
+    alumni_id INT NOT NULL,
+    role ENUM('mentor', 'organizer', 'speaker') DEFAULT 'mentor',
+    registered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (event_id) REFERENCES event(event_id) ON DELETE CASCADE,
+    FOREIGN KEY (alumni_id) REFERENCES alumni(alumni_id) ON DELETE CASCADE,
+    UNIQUE KEY unique_event_alumni (event_id, alumni_id)
+);
+
+-- Event Participation Table (Students)
+CREATE TABLE event_participates_student (
+    participation_id INT PRIMARY KEY AUTO_INCREMENT,
+    event_id INT NOT NULL,
+    student_id INT NOT NULL,
+    registered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (event_id) REFERENCES event(event_id) ON DELETE CASCADE,
+    FOREIGN KEY (student_id) REFERENCES student(student_id) ON DELETE CASCADE,
+    UNIQUE KEY unique_event_student (event_id, student_id)
+);
+
+-- Interaction Table (Alumni-Student Mentorship)
+CREATE TABLE interaction (
+    interaction_id INT PRIMARY KEY AUTO_INCREMENT,
+    alumni_id INT NOT NULL,
+    student_id INT NOT NULL,
+    message TEXT,
+    interaction_type ENUM('mentorship', 'guidance', 'query') DEFAULT 'mentorship',
+    status ENUM('pending', 'responded', 'closed') DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (alumni_id) REFERENCES alumni(alumni_id) ON DELETE CASCADE,
+    FOREIGN KEY (student_id) REFERENCES student(student_id) ON DELETE CASCADE
+);
+
+-- Donation Table
+CREATE TABLE donation (
+    donation_id INT PRIMARY KEY AUTO_INCREMENT,
+    donor_id INT NOT NULL,
+    amount DECIMAL(10, 2) NOT NULL,
+    purpose ENUM('scholarship', 'infrastructure', 'event_fund', 'other') NOT NULL,
+    donation_date DATE NOT NULL,
+    transaction_proof VARCHAR(255),
+    status ENUM('pending', 'approved', 'rejected') DEFAULT 'pending',
+    verified_by INT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (donor_id) REFERENCES alumni(alumni_id) ON DELETE CASCADE,
+    FOREIGN KEY (verified_by) REFERENCES admin(admin_id) ON DELETE SET NULL
+);
+
+-- Announcements Table
+CREATE TABLE announcements (
+    announcement_id INT PRIMARY KEY AUTO_INCREMENT,
+    title VARCHAR(200) NOT NULL,
+    message TEXT NOT NULL,
+    created_by INT NOT NULL,
+    target_audience ENUM('all', 'students', 'alumni') DEFAULT 'all',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES admin(admin_id) ON DELETE CASCADE
+);
+
+-- ============================================
+-- INDEXES FOR PERFORMANCE
+-- ============================================
+
+CREATE INDEX idx_alumni_status ON alumni(status);
+CREATE INDEX idx_alumni_batch ON alumni(batch_year);
+CREATE INDEX idx_alumni_mentor ON alumni(mentor_id);
+CREATE INDEX idx_job_status ON job(status);
+CREATE INDEX idx_event_date ON event(event_date);
+CREATE INDEX idx_donation_status ON donation(status);
+CREATE INDEX idx_student_dept ON student(dept);
+CREATE INDEX idx_student_mentor ON student(mentor_id);
+
+-- ============================================
+-- VIEWS CREATION
+-- ============================================
+
+-- View: Alumni Contribution Summary
+CREATE VIEW vw_alumni_contribution AS
+SELECT 
+    a.alumni_id,
+    CONCAT(a.first_name, ' ', a.last_name) AS alumni_name,
+    a.email,
+    a.company,
+    a.batch_year,
+    COUNT(DISTINCT j.job_id) AS total_jobs_posted,
+    COUNT(DISTINCT e.event_id) AS total_events_organized,
+    COALESCE(SUM(d.amount), 0) AS total_donations,
+    COUNT(DISTINCT i.interaction_id) AS total_interactions
+FROM alumni a
+LEFT JOIN job j ON a.alumni_id = j.posted_by
+LEFT JOIN event e ON a.alumni_id = e.created_by AND e.created_by_type = 'alumni'
+LEFT JOIN donation d ON a.alumni_id = d.donor_id AND d.status = 'approved'
+LEFT JOIN interaction i ON a.alumni_id = i.alumni_id
+WHERE a.status = 'approved'
+GROUP BY a.alumni_id;
+
+-- View: Event Participation Report
+CREATE VIEW vw_event_participation AS
+SELECT 
+    e.event_id,
+    e.event_name,
+    e.event_date,
+    e.venue,
+    COUNT(DISTINCT eps.student_id) AS student_participants,
+    COUNT(DISTINCT epa.alumni_id) AS alumni_mentors,
+    (COUNT(DISTINCT eps.student_id) + COUNT(DISTINCT epa.alumni_id)) AS total_participants
+FROM event e
+LEFT JOIN event_participates_student eps ON e.event_id = eps.event_id
+LEFT JOIN event_participates_alumni epa ON e.event_id = epa.event_id
+GROUP BY e.event_id;
+
+-- View: Active Jobs with Alumni Details
+CREATE VIEW vw_active_jobs AS
+SELECT 
+    j.job_id,
+    j.title,
+    j.company,
+    j.location,
+    j.description,
+    j.requirements,
+    j.apply_link,
+    j.created_at,
+    CONCAT(a.first_name, ' ', a.last_name) AS posted_by_name,
+    a.email AS alumni_email,
+    a.company AS alumni_company
+FROM job j
+INNER JOIN alumni a ON j.posted_by = a.alumni_id
+WHERE j.status = 'active'
+ORDER BY j.created_at DESC;
+
+-- View: Donation Report
+CREATE VIEW vw_donation_report AS
+SELECT 
+    d.donation_id,
+    CONCAT(a.first_name, ' ', a.last_name) AS donor_name,
+    a.email AS donor_email,
+    d.amount,
+    d.purpose,
+    d.donation_date,
+    d.status,
+    CONCAT(adm.first_name, ' ', adm.last_name) AS verified_by_name
+FROM donation d
+INNER JOIN alumni a ON d.donor_id = a.alumni_id
+LEFT JOIN admin adm ON d.verified_by = adm.admin_id
+ORDER BY d.donation_date DESC;
+
+-- View: Student-Mentor Relationship
+CREATE VIEW vw_student_mentor_relationship AS
+SELECT 
+    s.student_id,
+    CONCAT(s.first_name, ' ', s.last_name) AS student_name,
+    s.email AS student_email,
+    s.dept AS student_dept,
+    s.batch_year AS student_batch,
+    s.mentor_name,
+    s.mentor_id,
+    a.alumni_id AS mentor_alumni_id,
+    a.email AS mentor_email,
+    a.company AS mentor_company,
+    a.job_title AS mentor_position,
+    a.skills AS mentor_skills,
+    a.batch_year AS mentor_batch
+FROM student s
+LEFT JOIN alumni a ON s.mentor_id = a.alumni_id;
+
+-- View: Alumni-Mentor Relationship
+CREATE VIEW vw_alumni_mentor_relationship AS
+SELECT 
+    a1.alumni_id AS mentee_id,
+    CONCAT(a1.first_name, ' ', a1.last_name) AS mentee_name,
+    a1.email AS mentee_email,
+    a1.company AS mentee_company,
+    a1.batch_year AS mentee_batch,
+    a1.mentor_name,
+    a2.alumni_id AS mentor_id,
+    a2.email AS mentor_email,
+    a2.company AS mentor_company,
+    a2.job_title AS mentor_position,
+    a2.batch_year AS mentor_batch
+FROM alumni a1
+LEFT JOIN alumni a2 ON a1.mentor_id = a2.alumni_id
+WHERE a1.mentor_id IS NOT NULL;
+
+-- View: Mentor Dashboard
+CREATE VIEW vw_mentor_dashboard AS
+SELECT 
+    a.alumni_id AS mentor_id,
+    CONCAT(a.first_name, ' ', a.last_name) AS mentor_name,
+    a.email AS mentor_email,
+    a.company,
+    a.job_title,
+    COUNT(DISTINCT s.student_id) AS total_student_mentees,
+    COUNT(DISTINCT a2.alumni_id) AS total_alumni_mentees,
+    (COUNT(DISTINCT s.student_id) + COUNT(DISTINCT a2.alumni_id)) AS total_mentees
+FROM alumni a
+LEFT JOIN student s ON a.alumni_id = s.mentor_id
+LEFT JOIN alumni a2 ON a.alumni_id = a2.mentor_id
+WHERE a.status = 'approved'
+GROUP BY a.alumni_id;
+
+-- ============================================
+-- TRIGGERS
+-- ============================================
+
+DELIMITER //
+
+-- Trigger: Auto-update approved_at
+CREATE TRIGGER trg_alumni_approval
+BEFORE UPDATE ON alumni
+FOR EACH ROW
+BEGIN
+    IF NEW.status = 'approved' AND OLD.status != 'approved' THEN
+        SET NEW.approved_at = CURRENT_TIMESTAMP;
+    END IF;
+END//
+
+-- Trigger: Validate donation amount
+CREATE TRIGGER trg_validate_donation
+BEFORE INSERT ON donation
+FOR EACH ROW
+BEGIN
+    IF NEW.amount <= 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Donation amount must be greater than zero';
+    END IF;
+END//
+
+-- Trigger: Check event date
+CREATE TRIGGER trg_check_event_date
+BEFORE INSERT ON event
+FOR EACH ROW
+BEGIN
+    IF NEW.event_date < CURDATE() THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Event date cannot be in the past';
+    END IF;
+END//
+
+-- Trigger: Auto-update student mentor_name
+CREATE TRIGGER trg_student_mentor_name_update
+BEFORE UPDATE ON student
+FOR EACH ROW
+BEGIN
+    IF NEW.mentor_id IS NOT NULL AND (OLD.mentor_id IS NULL OR OLD.mentor_id != NEW.mentor_id) THEN
+        SET NEW.mentor_name = (
+            SELECT CONCAT(first_name, ' ', IFNULL(middle_name, ''), ' ', last_name)
+            FROM alumni
+            WHERE alumni_id = NEW.mentor_id
+        );
+    END IF;
+    
+    IF NEW.mentor_id IS NULL THEN
+        SET NEW.mentor_name = NULL;
+    END IF;
+END//
+
+-- Trigger: Auto-update alumni mentor_name
+CREATE TRIGGER trg_alumni_mentor_name_update
+BEFORE UPDATE ON alumni
+FOR EACH ROW
+BEGIN
+    IF NEW.mentor_id IS NOT NULL AND (OLD.mentor_id IS NULL OR OLD.mentor_id != NEW.mentor_id) THEN
+        SET NEW.mentor_name = (
+            SELECT CONCAT(first_name, ' ', IFNULL(middle_name, ''), ' ', last_name)
+            FROM alumni
+            WHERE alumni_id = NEW.mentor_id
+        );
+    END IF;
+    
+    IF NEW.mentor_id IS NULL THEN
+        SET NEW.mentor_name = NULL;
+    END IF;
+END//
+
+DELIMITER ;
+
+-- ============================================
+-- STORED PROCEDURES
+-- ============================================
+
+DELIMITER //
+
+-- Get Alumni Dashboard Stats
+CREATE PROCEDURE sp_get_alumni_stats(IN p_alumni_id INT)
+BEGIN
+    SELECT 
+        COUNT(DISTINCT j.job_id) AS jobs_posted,
+        COUNT(DISTINCT e.event_id) AS events_created,
+        COALESCE(SUM(d.amount), 0) AS total_donated,
+        COUNT(DISTINCT i.interaction_id) AS interactions
+    FROM alumni a
+    LEFT JOIN job j ON a.alumni_id = j.posted_by
+    LEFT JOIN event e ON a.alumni_id = e.created_by AND e.created_by_type = 'alumni'
+    LEFT JOIN donation d ON a.alumni_id = d.donor_id AND d.status = 'approved'
+    LEFT JOIN interaction i ON a.alumni_id = i.alumni_id
+    WHERE a.alumni_id = p_alumni_id;
+END//
+
+-- Get Admin Dashboard Stats
+CREATE PROCEDURE sp_get_admin_stats()
+BEGIN
+    SELECT 
+        (SELECT COUNT(*) FROM alumni WHERE status = 'approved') AS total_alumni,
+        (SELECT COUNT(*) FROM student) AS total_students,
+        (SELECT COUNT(*) FROM job WHERE status = 'active') AS active_jobs,
+        (SELECT COUNT(*) FROM event WHERE event_date >= CURDATE()) AS upcoming_events,
+        (SELECT COALESCE(SUM(amount), 0) FROM donation WHERE status = 'approved') AS total_donations,
+        (SELECT COUNT(*) FROM alumni WHERE status = 'pending') AS pending_approvals;
+END//
+
+-- Assign Mentor to Student
+CREATE PROCEDURE sp_assign_mentor_to_student(
+    IN p_student_id INT,
+    IN p_alumni_id INT
+)
+BEGIN
+    DECLARE v_alumni_name VARCHAR(100);
+    DECLARE v_alumni_status VARCHAR(20);
+    
+    SELECT CONCAT(first_name, ' ', IFNULL(middle_name, ''), ' ', last_name), status
+    INTO v_alumni_name, v_alumni_status
+    FROM alumni
+    WHERE alumni_id = p_alumni_id;
+    
+    IF v_alumni_status = 'approved' THEN
+        UPDATE student 
+        SET mentor_id = p_alumni_id,
+            mentor_name = v_alumni_name
+        WHERE student_id = p_student_id;
+        
+        SELECT CONCAT('Mentor ', v_alumni_name, ' assigned successfully') AS message;
+    ELSE
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Alumni must be approved to be a mentor';
+    END IF;
+END//
+
+-- Get Mentor's Mentees
+CREATE PROCEDURE sp_get_mentor_mentees(IN p_alumni_id INT)
+BEGIN
+    SELECT 
+        'Student' AS mentee_type,
+        student_id AS id,
+        CONCAT(first_name, ' ', last_name) AS name,
+        email,
+        dept,
+        batch_year
+    FROM student
+    WHERE mentor_id = p_alumni_id
+    
+    UNION ALL
+    
+    SELECT 
+        'Alumni' AS mentee_type,
+        alumni_id AS id,
+        CONCAT(first_name, ' ', last_name) AS name,
+        email,
+        dept,
+        batch_year
+    FROM alumni
+    WHERE mentor_id = p_alumni_id;
+END//
+
+DELIMITER ;
+
+-- ============================================
+-- SAMPLE DATA WITH PLAIN TEXT PASSWORDS
+-- ============================================
+
+-- Insert Admins (password: admin123)
+INSERT INTO admin (email, password, first_name, middle_name, last_name) VALUES
+('admin@college.edu', 'admin123', 'System', NULL, 'Administrator'),
+('principal@college.edu', 'admin123', 'Dr. Rajesh', 'Kumar', 'Sharma'),
+('dean@college.edu', 'admin123', 'Dr. Priya', NULL, 'Patel');
+
+-- Insert Alumni (password: alumni123)
+INSERT INTO alumni (email, password, first_name, middle_name, last_name, mobile, dept, batch_year, status, company, job_title, skills, approved_at) VALUES
+('john.doe@gmail.com', 'alumni123', 'John', 'Michael', 'Doe', '9876543210', 'Computer Science', 2018, 'approved', 'Google', 'Software Engineer', 'Java, Python, React, Node.js', NOW()),
+('sarah.smith@gmail.com', 'alumni123', 'Sarah', NULL, 'Smith', '9876543211', 'Electronics', 2019, 'approved', 'Amazon', 'Data Scientist', 'Machine Learning, Python, TensorFlow', NOW()),
+('rajesh.kumar@outlook.com', 'alumni123', 'Rajesh', 'Kumar', 'Sharma', '9876543212', 'Computer Science', 2017, 'approved', 'Microsoft', 'Senior Developer', 'C#, .NET, Azure, SQL Server', NOW()),
+('priya.patel@yahoo.com', 'alumni123', 'Priya', NULL, 'Patel', '9876543213', 'Mechanical', 2016, 'approved', 'Tesla', 'Mechanical Engineer', 'AutoCAD, SolidWorks, Manufacturing', NOW()),
+('amit.verma@gmail.com', 'alumni123', 'Amit', 'Singh', 'Verma', '9876543214', 'Civil', 2015, 'approved', 'Larsen & Toubro', 'Project Manager', 'Project Management, Autocad, Site Planning', NOW());
+
+-- Insert Students (password: student123)
+INSERT INTO student (email, password, first_name, middle_name, last_name, gender, dept, batch_year) VALUES
+('alice.wonder@student.edu', 'student123', 'Alice', NULL, 'Wonder', 'Female', 'Computer Science', 2024),
+('bob.builder@student.edu', 'student123', 'Bob', NULL, 'Builder', 'Male', 'Mechanical', 2025),
+('charlie.brown@student.edu', 'student123', 'Charlie', 'James', 'Brown', 'Male', 'Computer Science', 2024),
+('diana.prince@student.edu', 'student123', 'Diana', NULL, 'Prince', 'Female', 'Electronics', 2023),
+('edward.stark@student.edu', 'student123', 'Edward', NULL, 'Stark', 'Male', 'Civil', 2024);
+
+-- Assign mentors to students
+UPDATE student SET mentor_id = 1, mentor_name = 'John Michael Doe' WHERE student_id = 1;
+UPDATE student SET mentor_id = 4, mentor_name = 'Priya Patel' WHERE student_id = 2;
+UPDATE student SET mentor_id = 3, mentor_name = 'Rajesh Kumar Sharma' WHERE student_id = 3;
+UPDATE student SET mentor_id = 2, mentor_name = 'Sarah Smith' WHERE student_id = 4;
+UPDATE student SET mentor_id = 5, mentor_name = 'Amit Singh Verma' WHERE student_id = 5;
+
+-- Insert Sample Jobs
+INSERT INTO job (title, company, description, requirements, location, posted_by, status, apply_link) VALUES
+('Full Stack Developer', 'Google', 'Looking for experienced full stack developer to work on cutting-edge web applications', 'React, Node.js, MongoDB, 2+ years experience', 'Bangalore', 1, 'active', 'https://careers.google.com/jobs'),
+('Data Scientist', 'Amazon', 'Analyze and interpret complex data to help business decisions', 'Python, SQL, Machine Learning, Statistics', 'Mumbai', 2, 'active', 'https://amazon.jobs'),
+('Senior .NET Developer', 'Microsoft', 'Develop enterprise applications using .NET framework', 'C#, ASP.NET Core, SQL Server, Azure', 'Hyderabad', 3, 'active', 'https://careers.microsoft.com');
+
+-- Insert Sample Events
+INSERT INTO event (event_name, description, venue, event_date, created_by_type) VALUES
+('Tech Workshop 2024', 'Hands-on workshop on latest technologies including AI, Cloud, and DevOps', 'Main Auditorium', '2025-01-20', 'admin'),
+('Career Guidance Seminar', 'Career counseling and guidance by industry experts', 'Conference Hall', '2025-01-25', 'admin');
+
+-- Insert Sample Donations
+INSERT INTO donation (donor_id, amount, purpose, donation_date, status, verified_by) VALUES
+(1, 50000.00, 'scholarship', '2024-11-15', 'approved', 1),
+(2, 100000.00, 'infrastructure', '2024-11-20', 'approved', 1),
+(3, 75000.00, 'scholarship', '2024-11-25', 'pending', NULL);
+
+-- Insert Sample Announcements
+INSERT INTO announcements (title, message, created_by, target_audience) VALUES
+('Welcome New Alumni', 'Welcome to the alumni portal. Stay connected with your alma mater!', 1, 'alumni'),
+('Upcoming Tech Fest', 'Register for the annual tech fest happening next month. Multiple events and competitions!', 1, 'all'),
+('Scholarship Opportunity', 'Applications open for merit-based scholarships. Deadline: January 15, 2025', 1, 'students');
+
+-- Insert Event Participations
+INSERT INTO event_participates_alumni (event_id, alumni_id, role) VALUES
+(1, 1, 'speaker'),
+(1, 2, 'mentor'),
+(2, 3, 'speaker');
+
+INSERT INTO event_participates_student (event_id, student_id) VALUES
+(1, 1), (1, 2), (1, 3),
+(2, 4), (2, 5);
+
+-- Insert Sample Interactions
+INSERT INTO interaction (alumni_id, student_id, message, interaction_type, status) VALUES
+(1, 1, 'I would like guidance on full stack development career path', 'mentorship', 'responded'),
+(2, 4, 'Can you help me understand machine learning projects?', 'guidance', 'pending');
+
+-- Display completion message
+SELECT 'Database setup completed successfully! All passwords are in plain text.' AS Status;
+SELECT 'Admin: admin@college.edu / admin123' AS LoginInfo
+UNION ALL SELECT 'Alumni: john.doe@gmail.com / alumni123'
+UNION ALL SELECT 'Student: alice.wonder@student.edu / student123';
